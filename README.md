@@ -1,17 +1,17 @@
 # ComfyUI Model Manager
 
-Auto-detect missing models in your ComfyUI workflow and download them from **Civitai** or **HuggingFace** — all from a built-in sidebar panel.
+ComfyUI 模型管理器 —— 自动检测缺失模型，从 **Civitai** 或 **HuggingFace** 一键下载，集成在侧边栏面板中。
 
-## Features
+## 功能
 
-- **Three-tier missing model detection** — hooks into `folder_paths` lookups, intercepts execution errors, and supports proactive workflow scanning
-- **Sidebar panel** — search models on Civitai and HuggingFace, preview results, and download with one click
-- **Download queue** — threaded downloads with progress tracking, `.part` temp files, and job history
-- **Token management** — save/validate/delete API tokens for both platforms, with Google Colab secret support
-- **Workflow scanner** — click "Scan Workflow" to find every missing model referenced in your current graph
-- **Log trail** — JSON-lines log with export, auto-rotation (5 MB cap)
+- **三层缺失模型检测** — 拦截 `folder_paths` 查找、捕获执行错误、支持主动扫描工作流
+- **侧边栏面板** — 搜索 Civitai / HuggingFace 模型，预览结果，一键下载
+- **下载队列** — 多线程下载，进度实时显示，`.part` 临时文件防损坏，历史记录自动清理
+- **令牌管理** — Civitai / HuggingFace 双平台 API Key 保存、验证、删除，支持 Google Colab Secret 导入
+- **工作流扫描器** — 点击「Scan Workflow」自动发现当前图中引用的所有缺失模型
+- **日志系统** — JSON Lines 格式日志，支持导出，5MB 自动轮转
 
-## Installation
+## 安装
 
 ```bash
 cd ComfyUI/custom_nodes
@@ -20,92 +20,92 @@ cd comfyui-model-manager
 pip install -r requirements.txt
 ```
 
-Restart ComfyUI. The **Model Manager** tab appears in the sidebar.
+重启 ComfyUI，侧边栏出现 **Model Manager** 标签页。
 
-> **Note:** `huggingface_hub` is optional. If you only use Civitai, you can skip it.
+> `huggingface_hub` 为可选依赖。如果仅使用 Civitai 下载，无需安装。
 
-## Usage
+## 使用指南
 
-### Download a model
+### 下载模型
 
-1. Open the **Model Manager** panel
-2. Select source (`Civitai` or `HuggingFace`) and model type
-3. Enter a search query and click **Search**
-4. Click **Download** on any result
-5. Monitor progress in the **Download Queue** section
+1. 打开 **Model Manager** 面板
+2. 选择来源（Civitai / HuggingFace）和模型类型
+3. 输入搜索关键词，点击 **Search**
+4. 在结果中点击 **Download**
+5. 在 **Download Queue** 区域查看下载进度
 
-### Set up API tokens
+### 配置 API 令牌
 
-- **Civitai**: Get your API key at [civitai.com/user/account](https://civitai.com/user/account)
-- **HuggingFace**: Create a token at [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens)
-- Enter the token in the panel and click **Save**, then **Validate**
+- **Civitai**：在 [civitai.com/user/account](https://civitai.com/user/account) 获取 API Key
+- **HuggingFace**：在 [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens) 创建 Token
+- 在面板中输入令牌，点击 **Save**，然后 **Validate** 验证
 
-### Google Colab
+### Google Colab 使用
 
-On Colab, store your tokens as secrets (key icon in sidebar) with names `CIVITAI_TOKEN` and `HF_TOKEN`. The plugin auto-detects them on startup.
+在 Colab 侧边栏的「密钥」中创建 `CIVITAI_TOKEN` 和 `HF_TOKEN`，插件启动时自动读取。
 
-You can also click **Import from Colab** in the panel to import a secret by name.
+也可以在面板中点击 **Import from Colab**，手动输入密钥名导入。
 
-### Find missing models
+### 查找缺失模型
 
-- Errors from failed model loads appear automatically in the **Missing Models** panel
-- Click **Scan Workflow** to proactively check every model referenced in your current graph
-- Each missing model shows a **Download** button that pre-fills the search
+- 模型加载失败时自动出现在 **Missing Models** 面板
+- 点击 **Scan Workflow** 主动扫描当前工作流中的所有模型引用
+- 每个缺失模型旁边有 **Download** 按钮，点击自动填充搜索
 
-## Architecture
+## 文件结构
 
 ```
 comfyui-model-manager/
-├── __init__.py              # Entry point: NODE_CLASS_MAPPINGS, WEB_DIRECTORY, retry loop
-├── model_manager_nodes.py   # 5 ComfyUI V1 download nodes
-├── mm_downloader.py         # Civitai + HuggingFace search, download, queue manager
-├── mm_registry.py           # Token storage, model path helpers, workflow scanner
-├── mm_routes.py             # 16 REST endpoints for the sidebar panel
-├── mm_error_hook.py         # Three-tier missing-model detection hooks
-├── mm_logger.py             # JSON-lines logger with rotation
-├── web/js/panel.js          # Sidebar panel UI (CSS inlined)
+├── __init__.py              # 入口：NODE_CLASS_MAPPINGS、WEB_DIRECTORY、后台重试
+├── model_manager_nodes.py   # 5 个 ComfyUI V1 下载节点
+├── mm_downloader.py         # Civitai / HuggingFace 搜索、下载、队列管理
+├── mm_registry.py           # 令牌存储、模型路径、工作流扫描器
+├── mm_routes.py             # 16 个 REST 接口
+├── mm_error_hook.py         # 三层缺失模型检测钩子
+├── mm_logger.py             # JSON Lines 日志（自动轮转）
+├── web/js/panel.js          # 侧边栏面板 UI（CSS 内联）
 ├── pyproject.toml
 ├── requirements.txt
 └── .gitignore
 ```
 
-## API Endpoints
+## API 接口
 
-| Method | Path | Description |
-|--------|------|-------------|
-| GET | `/model-manager/status` | Plugin status (hooks, routes, logs) |
-| GET | `/model-manager/tokens` | Token status (saved/not saved) |
-| POST | `/model-manager/tokens` | Save a token |
-| DELETE | `/model-manager/tokens/{provider}` | Delete a token |
-| POST | `/model-manager/tokens/validate` | Validate a token against the API |
-| POST | `/model-manager/tokens/import-colab` | Import a token from Google Colab secret |
-| GET | `/model-manager/search` | Search models (query, source, type, limit) |
-| POST | `/model-manager/downloads` | Enqueue a download |
-| GET | `/model-manager/downloads` | List download jobs |
-| GET | `/model-manager/missing` | List detected missing models |
-| DELETE | `/model-manager/missing` | Clear missing models list |
-| POST | `/model-manager/scan-workflow` | Scan current workflow for missing models |
-| GET | `/model-manager/logs` | Read logs (limit param) |
-| DELETE | `/model-manager/logs` | Clear logs |
-| GET | `/model-manager/logs/export` | Download log file |
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/model-manager/status` | 插件状态（路由、钩子、日志） |
+| GET | `/model-manager/tokens` | 令牌状态 |
+| POST | `/model-manager/tokens` | 保存令牌 |
+| DELETE | `/model-manager/tokens/{provider}` | 删除令牌 |
+| POST | `/model-manager/tokens/validate` | 验证令牌 |
+| POST | `/model-manager/tokens/import-colab` | 从 Google Colab 密钥导入令牌 |
+| GET | `/model-manager/search` | 搜索模型 |
+| POST | `/model-manager/downloads` | 创建下载任务 |
+| GET | `/model-manager/downloads` | 查看下载队列 |
+| GET | `/model-manager/missing` | 查看缺失模型列表 |
+| DELETE | `/model-manager/missing` | 清空缺失模型列表 |
+| POST | `/model-manager/scan-workflow` | 扫描当前工作流 |
+| GET | `/model-manager/logs` | 读取日志 |
+| DELETE | `/model-manager/logs` | 清空日志 |
+| GET | `/model-manager/logs/export` | 导出日志文件 |
 
-## ComfyUI Nodes
+## ComfyUI 节点
 
-| Node | Description |
-|------|-------------|
-| Download Checkpoint | Download a checkpoint from Civitai or HuggingFace |
-| Download LoRA | Download a LoRA |
-| Download VAE | Download a VAE |
-| Download ControlNet | Download a ControlNet |
-| Download UNET | Download a UNET/diffusion model |
+| 节点 | 说明 |
+|------|------|
+| Download Checkpoint | 下载 Checkpoint 模型 |
+| Download LoRA | 下载 LoRA |
+| Download VAE | 下载 VAE |
+| Download ControlNet | 下载 ControlNet |
+| Download UNET | 下载 UNET / 扩散模型 |
 
-## Requirements
+## 环境要求
 
 - Python ≥ 3.10
-- ComfyUI (V1 custom node API)
+- ComfyUI（V1 自定义节点 API）
 - `requests` ≥ 2.28.0
-- `huggingface_hub` ≥ 0.23.0 (optional, for HuggingFace downloads)
+- `huggingface_hub` ≥ 0.23.0（可选，仅 HuggingFace 下载需要）
 
-## License
+## 许可证
 
 MIT
