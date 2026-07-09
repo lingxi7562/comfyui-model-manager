@@ -103,8 +103,6 @@ def validate_civitai_token(token):
         return {"ok": False, "message": "No Civitai token saved."}
     requests = _requests()
     response = requests.get(f"{CIVITAI_API}/me", headers=_headers(token), timeout=30)
-    if response.status_code == 404:
-        response = requests.get(f"{CIVITAI_API}/user", headers=_headers(token), timeout=30)
     if response.status_code == 200:
         data = response.json()
         return {"ok": True, "message": f"Signed in as {data.get('username') or data.get('name') or 'Civitai user'}", "data": data}
@@ -127,7 +125,7 @@ def validate_hf_token(token):
 
 def search_civitai(query, model_type=None, limit=20, token=None):
     requests = _requests()
-    params = {"query": query or "", "limit": int(limit or 20)}
+    params = {"query": query or "", "limit": int(limit or 20), "sort": "Most Downloaded"}
     if model_type:
         params["types"] = model_type
     response = requests.get(f"{CIVITAI_API}/models", params=params, headers=_headers(token), timeout=45)
@@ -136,7 +134,8 @@ def search_civitai(query, model_type=None, limit=20, token=None):
     for model in response.json().get("items", []):
         versions = model.get("modelVersions") or []
         version = versions[0] if versions else {}
-        file_info = (version.get("files") or [{}])[0]
+        files = version.get("files") or []
+        file_info = next((f for f in files if f.get("primary")), files[0] if files else {})
         items.append({
             "source": "civitai",
             "id": model.get("id"),
