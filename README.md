@@ -15,7 +15,7 @@ ComfyUI 模型管理器 —— 自动检测缺失模型，从 **Civitai** 或 **
 
 ```bash
 cd ComfyUI/custom_nodes
-git clone https://github.com/YOUR_USERNAME/comfyui-model-manager
+git clone https://github.com/lingxi7562/comfyui-model-manager
 cd comfyui-model-manager
 pip install -r requirements.txt
 ```
