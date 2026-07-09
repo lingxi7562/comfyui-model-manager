@@ -1,14 +1,17 @@
 """All PromptServer routes for the Model Manager panel."""
 
+import json
+from urllib.parse import urlparse
+
+
 _ROUTES_READY = False
-_REGISTERED_PATHS = set()
 
 
 async def _json(request):
     try:
         data = await request.json()
-    except Exception:
-        return {}
+    except json.JSONDecodeError as exc:
+        raise ValueError("Malformed JSON request body") from exc
     if not isinstance(data, dict):
         raise ValueError("Request body must be a JSON object")
     return data
@@ -30,30 +33,31 @@ def setup_routes():
     global _ROUTES_READY
     if _ROUTES_READY:
         return True
-    _ROUTES_FAILED = []
 
     from aiohttp import web
-    try:
-        from server import PromptServer
-    except ImportError:
-        from comfy.server import PromptServer
+    from server import PromptServer
 
     routes = PromptServer.instance.routes
 
     def _register(method, path):
-        """Idempotent route registration — skips if already registered."""
-        key = (method, path)
-        if key in _REGISTERED_PATHS:
-            return lambda fn: fn   # no-op: route already exists
+        """Register a route and log failures without blocking startup."""
         try:
-            decorator = getattr(routes, method)(path)
-            _REGISTERED_PATHS.add(key)
-            return decorator
+            return getattr(routes, method)(path)
         except Exception as exc:
             _log_route_error = __import__("logging").getLogger("Model Manager")
             _log_route_error.warning("Failed to register route %s %s: %s", method, path, exc)
-            _ROUTES_FAILED.append(key)
             return lambda fn: fn
+
+    def _is_allowed_request_origin(request):
+        origin = request.headers.get("Origin") or request.headers.get("Referer")
+        if not origin:
+            return True
+        parsed = urlparse(origin)
+        host = (parsed.hostname or "").lower()
+        if host in ("localhost", "127.0.0.1", "::1"):
+            return True
+        request_host = request.host.split(":", 1)[0].lower()
+        return host == request_host
 
     def _mutation_endpoint(handler):
         """Wrap a handler with basic CSRF/guard checks."""
@@ -63,6 +67,8 @@ def setup_routes():
                 return web.json_response({"ok": False, "error": {"message": "Content-Type must be application/json"}}, status=415)
             if request.headers.get("X-ComfyUI-Model-Manager") != "1":
                 return web.json_response({"ok": False, "error": {"message": "Missing required header X-ComfyUI-Model-Manager"}}, status=403)
+            if not _is_allowed_request_origin(request):
+                return web.json_response({"ok": False, "error": {"message": "Origin is not allowed"}}, status=403)
             return await handler(request)
         return wrapper
 
@@ -89,14 +95,14 @@ def setup_routes():
                 "has_logs": logs_ok,
             })
         except Exception as exc:
-            return web.json_response({"ok": False, "error": str(exc)})
+            return error_response("Failed to read status", error=exc)
 
     @_register("get", "/model-manager/tokens")
     async def tokens_get(request):
         try:
             import mm_registry as registry
 
-            return web.json_response({"civitai": bool(registry.get_token("civitai")), "huggingface": bool(registry.get_token("huggingface"))})
+            return web.json_response({"ok": True, "civitai": bool(registry.get_token("civitai")), "huggingface": bool(registry.get_token("huggingface"))})
         except Exception as exc:
             return error_response("Failed to read token status", error=exc)
 
@@ -147,6 +153,8 @@ def setup_routes():
             if provider not in ("civitai", "hf", "huggingface"):
                 return error_response("provider must be civitai or huggingface", status=400)
             token = data.get("token") or registry.get_token(provider)
+            if not token:
+                return error_response("token is required", status=400)
             if provider in ("hf", "huggingface"):
                 result = downloader.validate_hf_token(token)
             else:
@@ -178,7 +186,7 @@ def setup_routes():
             try:
                 from google.colab import userdata
             except ImportError:
-                return error_response("Not running in Google Colab — userdata not available", status=500)
+                return error_response("Not running in Google Colab — userdata not available", status=501)
             try:
                 token = userdata.get(secret_name)
             except Exception as exc:
@@ -217,7 +225,7 @@ def setup_routes():
                 items = downloader.search_huggingface(query, limit=limit, token=registry.get_token("huggingface"))
             else:
                 items = downloader.search_civitai(query, model_type=request.query.get("type"), limit=limit, token=registry.get_token("civitai"))
-            return web.json_response({"items": items})
+            return web.json_response({"ok": True, "items": items})
         except RuntimeError as exc:
             return error_response(str(exc), status=503, error=exc)
         except ValueError as exc:
@@ -240,6 +248,10 @@ def setup_routes():
             if source not in ("civitai", "hf", "huggingface"):
                 return error_response("source must be civitai or huggingface", status=400)
             if source in ("hf", "huggingface"):
+                allowed_fields = {"repo_id", "filename", "target_dir", "subfolder", "token"}
+                extra_fields = set(data) - allowed_fields
+                if extra_fields:
+                    return error_response("Unexpected fields: " + ", ".join(sorted(extra_fields)), status=400)
                 if not data.get("repo_id") or not data.get("filename"):
                     return error_response("repo_id and filename are required for HuggingFace downloads", status=400)
                 data["filename"] = downloader._safe_hf_filename(str(data.get("filename") or ""))
@@ -249,12 +261,16 @@ def setup_routes():
                     raise RuntimeError("huggingface_hub is not installed. Run pip install -r requirements.txt") from exc
                 data.setdefault("token", registry.get_token("huggingface"))
             else:
+                allowed_fields = {"version_id", "target_dir", "filename", "token"}
+                extra_fields = set(data) - allowed_fields
+                if extra_fields:
+                    return error_response("Unexpected fields: " + ", ".join(sorted(extra_fields)), status=400)
                 if not data.get("version_id"):
                     return error_response("version_id is required for Civitai downloads", status=400)
                 downloader._requests()
                 data.setdefault("token", registry.get_token("civitai"))
             job = downloader.manager.enqueue(source, **data)
-            return web.json_response(job)
+            return web.json_response({"ok": True, "job": job}, status=202)
         except RuntimeError as exc:
             return error_response(str(exc), status=503, error=exc)
         except ValueError as exc:
@@ -267,7 +283,7 @@ def setup_routes():
         try:
             import mm_downloader as downloader
 
-            return web.json_response({"jobs": downloader.manager.list_jobs()})
+            return web.json_response({"ok": True, "jobs": downloader.manager.list_jobs()})
         except Exception as exc:
             return error_response("Failed to list downloads", error=exc)
 
@@ -276,7 +292,7 @@ def setup_routes():
         try:
             import mm_error_hook as error_hook
 
-            return web.json_response({"items": error_hook.get_missing()})
+            return web.json_response({"ok": True, "items": error_hook.get_missing()})
         except Exception as exc:
             return error_response("Failed to list missing models", error=exc)
 
@@ -303,7 +319,7 @@ def setup_routes():
                 return error_response(str(exc), status=400)
             workflow = data.get("workflow", {})
             missing = registry.scan_workflow_for_missing(workflow)
-            return web.json_response({"missing": missing})
+            return web.json_response({"ok": True, "missing": missing})
         except Exception as exc:
             return error_response("Failed to scan workflow", error=exc)
 
@@ -316,7 +332,7 @@ def setup_routes():
                 limit = _parse_int(request.query.get("limit"), 300, minimum=1)
             except (TypeError, ValueError):
                 return error_response("limit must be an integer", status=400)
-            return web.json_response({"items": logger.get_logs(limit)})
+            return web.json_response({"ok": True, "items": logger.get_logs(limit)})
         except Exception as exc:
             return error_response("Failed to read logs", error=exc)
 
@@ -340,9 +356,5 @@ def setup_routes():
         except Exception as exc:
             return error_response("Failed to export logs", error=exc)
 
-    if _ROUTES_FAILED:
-        _log_route_error = __import__("logging").getLogger("Model Manager")
-        _log_route_error.warning("%d routes failed to register, will retry", len(_ROUTES_FAILED))
-        return False
     _ROUTES_READY = True
     return True

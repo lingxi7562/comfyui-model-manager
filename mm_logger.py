@@ -13,7 +13,28 @@ import time
 from collections import deque
 
 PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
-DATA_DIR = os.path.join(PLUGIN_DIR, "data")
+
+
+class LogFileError(RuntimeError):
+    pass
+
+
+def _default_data_dir():
+    try:
+        import folder_paths
+        temp_dir = getattr(folder_paths, "get_temp_directory", lambda: None)()
+    except Exception:
+        try:
+            import comfy.folder_paths as folder_paths
+            temp_dir = getattr(folder_paths, "get_temp_directory", lambda: None)()
+        except Exception:
+            temp_dir = None
+    if temp_dir:
+        return os.path.join(temp_dir, "comfyui-model-manager")
+    return os.path.join(PLUGIN_DIR, "data")
+
+
+DATA_DIR = _default_data_dir()
 LOG_FILE = os.path.join(DATA_DIR, "model_manager.log")
 MAX_LOG_SIZE = 5 * 1024 * 1024
 _LOCK = threading.RLock()
@@ -36,12 +57,19 @@ def _ensure_dir():
 
 
 def _rotate_log_if_needed():
-    if not os.path.exists(LOG_FILE) or os.path.getsize(LOG_FILE) <= MAX_LOG_SIZE:
+    try:
+        too_large = os.path.exists(LOG_FILE) and os.path.getsize(LOG_FILE) > MAX_LOG_SIZE
+    except OSError:
         return
-    with open(LOG_FILE, "r", encoding="utf-8") as handle:
-        keep = deque(handle, maxlen=1000)
-    with open(LOG_FILE, "w", encoding="utf-8") as handle:
-        handle.writelines(keep)
+    if not too_large:
+        return
+    try:
+        with open(LOG_FILE, "r", encoding="utf-8") as handle:
+            keep = deque(handle, maxlen=1000)
+        with open(LOG_FILE, "w", encoding="utf-8") as handle:
+            handle.writelines(keep)
+    except OSError:
+        pass
 
 
 def _emit(level, message, **details):
@@ -60,6 +88,7 @@ def _emit(level, message, **details):
                 _rotate_log_if_needed()
                 with open(LOG_FILE, "a", encoding="utf-8") as handle:
                     handle.write(line + "\n")
+                _rotate_log_if_needed()
     except Exception:
         pass
 
@@ -96,31 +125,48 @@ def error(message, **details):
 
 
 def get_logs(limit=300):
-    limit = max(1, int(limit or 300))
+    try:
+        limit = int(limit or 300)
+    except (TypeError, ValueError):
+        limit = 300
+    limit = max(1, min(limit, 1000))
     entries = []
-    if os.path.exists(LOG_FILE):
-        with _LOCK, open(LOG_FILE, "r", encoding="utf-8") as handle:
-            lines = deque(handle, maxlen=limit)
-        for line in lines:
-            try:
-                entries.append(json.loads(line))
-            except Exception:
-                entries.append({"time": "", "level": "INFO", "message": line.strip(), "details": {}})
-    else:
-        entries = list(_BUFFER)[-limit:]
+    try:
+        if os.path.exists(LOG_FILE):
+            with _LOCK, open(LOG_FILE, "r", encoding="utf-8") as handle:
+                lines = deque(handle, maxlen=limit)
+            for line in lines:
+                try:
+                    entries.append(json.loads(line))
+                except Exception:
+                    entries.append({"time": "", "level": "INFO", "message": line.strip(), "details": {}})
+        else:
+            entries = list(_BUFFER)[-limit:]
+    except OSError as exc:
+        entries = [{"time": "", "level": "ERROR", "message": "Failed to read logs", "details": {"error": str(exc)}}]
     return entries
 
 
 def export_logs():
-    _ensure_dir()
-    if not os.path.exists(LOG_FILE):
-        open(LOG_FILE, "a", encoding="utf-8").close()
-    return LOG_FILE
+    try:
+        _ensure_dir()
+        if not _DIR_OK:
+            raise LogFileError(f"Unable to create log directory: {DATA_DIR}")
+        if not os.path.exists(LOG_FILE):
+            open(LOG_FILE, "a", encoding="utf-8").close()
+        return LOG_FILE
+    except OSError as exc:
+        raise LogFileError(str(exc)) from exc
 
 
 def clear_logs():
-    _ensure_dir()
-    with _LOCK:
-        _BUFFER.clear()
-        open(LOG_FILE, "w", encoding="utf-8").close()
-    return True
+    try:
+        _ensure_dir()
+        if not _DIR_OK:
+            raise LogFileError(f"Unable to create log directory: {DATA_DIR}")
+        with _LOCK:
+            _BUFFER.clear()
+            open(LOG_FILE, "w", encoding="utf-8").close()
+        return True
+    except OSError as exc:
+        raise LogFileError(str(exc)) from exc

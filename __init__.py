@@ -13,7 +13,8 @@ import threading
 
 try:
     _CONSOLE = _logging.getLogger("Model Manager")
-    _CONSOLE.setLevel(_logging.INFO)
+    if not _CONSOLE.handlers and _CONSOLE.level == _logging.NOTSET:
+        _CONSOLE.setLevel(_logging.INFO)
 except Exception:
     _CONSOLE = None
 
@@ -94,7 +95,7 @@ def _try_setup_routes():
             return   # server not started yet — background thread will retry
         import mm_routes as routes
         ok = routes.setup_routes()
-        if ok:
+        if ok and not _ROUTES_OK:
             _ROUTES_OK = True
             _log("API routes registered OK")
         else:
@@ -127,12 +128,18 @@ def _retry_loop():
         _log("*** Timed out after 120s — API routes NOT active ***")
     if not _HOOKS_OK:
         _log("*** Timed out after 120s — model detection NOT active ***")
-    while not _ROUTES_OK:
+    for late_attempt in range(1, 31):
+        if _ROUTES_OK:
+            break
         time.sleep(30)
         _try_setup_routes()
         if _ROUTES_OK:
             _log("API routes recovered on late retry")
             break
+        if late_attempt % 5 == 0:
+            _log("Still retrying API routes late (%d/30)", late_attempt)
+    if not _ROUTES_OK:
+        _log("*** Stopped late API route retries after 30 attempts ***")
 
 
 _RETRY_THREAD = threading.Thread(target=_retry_loop, daemon=True, name="mm-setup-retry")

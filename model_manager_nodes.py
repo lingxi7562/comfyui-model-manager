@@ -13,6 +13,7 @@ class _BaseDownloadNode:
         return {
             "required": {
                 "source": (["civitai", "huggingface"], {"default": "civitai"}),
+                # Prefix provider-specific inputs to keep ComfyUI node fields unambiguous.
                 "civitai_version_id": ("INT", {"default": 0, "min": 0}),
                 "hf_repo_id": ("STRING", {"default": ""}),
                 "hf_filename": ("STRING", {"default": ""}),
@@ -50,7 +51,10 @@ class _BaseDownloadNode:
             )
         else:
             raise ValueError(f"Unknown source: {source!r}. Must be 'civitai', 'hf', or 'huggingface'")
-        return (result.get("path", ""),)
+        path = result.get("path") if isinstance(result, dict) else None
+        if not isinstance(path, str) or not path:
+            raise ValueError(f"Downloader returned no model path for {source!r} download.")
+        return (path,)
 
 
 class DownloadCheckpoint(_BaseDownloadNode):

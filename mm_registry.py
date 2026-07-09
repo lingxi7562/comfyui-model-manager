@@ -73,12 +73,17 @@ def _get_colab_secret(name):
 def _save_tokens_atomic(tokens):
     _ensure_data_dir()
     tmp_path = f"{TOKEN_FILE}.{os.getpid()}.{threading.get_ident()}.tmp"
-    with open(tmp_path, "w", encoding="utf-8") as handle:
-        json.dump(tokens, handle, indent=2)
-    try:
-        os.chmod(tmp_path, 0o600)
-    except Exception:
-        pass  # Windows doesn't support POSIX chmod reliably; accept the risk.
+    if os.name == "posix":
+        fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(tokens, handle, indent=2)
+    else:
+        with open(tmp_path, "w", encoding="utf-8") as handle:
+            json.dump(tokens, handle, indent=2)
+        try:
+            os.chmod(tmp_path, 0o600)
+        except Exception:
+            pass  # Windows doesn't support POSIX chmod reliably; accept the risk.
     os.replace(tmp_path, TOKEN_FILE)
     try:
         os.chmod(TOKEN_FILE, 0o600)
@@ -133,6 +138,8 @@ def delete_token(provider):
 def get_token(provider):
     provider = "huggingface" if provider in ("hf", "huggingface") else "civitai"
     env_name = "HF_TOKEN" if provider == "huggingface" else "CIVITAI_TOKEN"
+    # Colab auto-discovery is intentional for startup; mm_routes also supports
+    # explicit import so users can refresh tokens on demand.
     return os.environ.get(env_name) or _get_colab_secret(env_name) or load_tokens().get(provider, "")
 
 
@@ -158,7 +165,12 @@ def get_install_dir(model_type, base_model=None):
 
 def build_target_path(model_type, filename, base_model=None):
     filename = _safe_name(filename)
-    return os.path.join(get_install_dir(model_type, base_model), filename)
+    target_dir = get_install_dir(model_type, base_model)
+    final_path = os.path.abspath(os.path.join(target_dir, filename))
+    target_root = os.path.abspath(target_dir)
+    if os.path.commonpath([target_root, final_path]) != target_root:
+        raise ValueError("Civitai filename resolves outside the install directory")
+    return final_path
 
 
 # ── Proactive workflow scanning ──
