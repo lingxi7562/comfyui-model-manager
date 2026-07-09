@@ -1,0 +1,4 @@
+__pycache__/
+*.pyc
+data/tokens.json
+data/model_manager.log
