@@ -16,6 +16,6 @@ classifiers = [
     "Environment :: GPU :: AMD ROCm",
 ]
 
-# [project.urls]
-# Repository = "https://github.com/user/comfyui-model-manager"
+[project.urls]
+Repository = "https://github.com/lingxi7562/comfyui-model-manager"
 
