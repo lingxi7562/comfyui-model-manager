@@ -157,13 +157,40 @@ def search_huggingface(query, limit=20, token=None):
         raise RuntimeError("huggingface_hub is not installed. Run pip install -r requirements.txt") from exc
     api = HfApi(token=token or None)
     results = []
-    models = api.list_models(search=query or "", limit=int(limit or 20), sort="downloads")
+    models = api.list_models(search=query or "", limit=int(limit or 20), sort="downloads", full=True)
     for model in models:
         siblings = getattr(model, "siblings", None) or []
         files = [getattr(s, "rfilename", "") for s in siblings]
-        model_file = next((f for f in files if f.lower().endswith((".safetensors", ".ckpt", ".pt", ".pth", ".bin"))), "")
+        model_files = [f for f in files if f.lower().endswith((".safetensors", ".ckpt", ".pt", ".pth", ".bin"))]
+        # Prefer: root-level files > nested; files matching repo name > generic
         repo_id = getattr(model, "modelId", None) or getattr(model, "id", "")
-        results.append({"source": "huggingface", "repo_id": repo_id, "name": repo_id, "filename": model_file})
+        repo_stem = repo_id.split("/")[-1].lower() if "/" in repo_id else repo_id.lower()
+        def _score(f):
+            score = 0
+            stem = f.split("/")[-1]  # basename without extension
+            stem_lower = stem.lower()
+            stem_noext = stem_lower.rsplit(".", 1)[0]
+            # Root-level bonus
+            if "/" not in f:
+                score += 100
+            # Repo name match (normalize: remove dots/dashes/underscores)
+            repo_norm = "".join(c for c in repo_stem if c.isalnum())
+            file_norm = "".join(c for c in stem_noext if c.isalnum())
+            if len(repo_norm) > 3 and repo_norm in file_norm:
+                score += 80
+            elif len(file_norm) > 3 and file_norm in repo_norm:
+                score += 50
+            # Penalize known sub-component patterns
+            sub_kw = ("vae", "ae.", "text_encoder", "safety", "tokenizer",
+                       "clip", "t5xxl", "openclip", "scheduler")
+            if any(kw in stem_lower for kw in sub_kw):
+                score -= 40
+            # Penalize very short single-word root files (likely components)
+            if "/" not in f and len(stem_noext) < 5:
+                score -= 30
+            return score
+        best = max(model_files, key=_score) if model_files else ""
+        results.append({"source": "huggingface", "repo_id": repo_id, "name": repo_id, "filename": best})
     return results
 
 
